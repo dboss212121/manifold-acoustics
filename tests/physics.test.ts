@@ -8,7 +8,14 @@ import {
   buildMobiusRibbon,
 } from '../src/math/manifolds';
 import type { ManifoldId } from '../src/math/types';
-import { computeVerletEnergy, createVerletState, stepVerlet } from '../src/math/verletSolver';
+import {
+  applyVerletStrike,
+  buildStereoPickups,
+  computeVerletEnergy,
+  createVerletState,
+  sampleStereoPickups,
+  stepVerlet,
+} from '../src/math/verletSolver';
 
 describe('Analytical Euclidean Bessel Verification (K = 0)', () => {
   it('matches circular drumhead Bessel zero ratios closely', () => {
@@ -174,3 +181,88 @@ describe('Symplectic Verlet Solver Stability & Energy Decay', () => {
     });
   }
 });
+
+describe('Acoustic Pickup & Zero-DC-Pinning Verification', () => {
+  for (const id of ['klein-bottle', 'mobius-ribbon'] as const) {
+    it(`${id} oscillates freely without DC pinning under Gaussian strike`, () => {
+      const mesh = buildManifold(id, id === 'klein-bottle' ? -1.1 : -1.8, 0.0);
+      const spec = solveEigenmodes(mesh, 12);
+      const csr = buildCSR(mesh);
+      const pickups = buildStereoPickups(mesh);
+      const state = createVerletState(csr, mesh.hasDcMode);
+
+      const omega1 = 2 * Math.PI * 147;
+      const c2 = (omega1 * omega1) / spec.fundamentalEigenvalue;
+      const dt = 1 / 48000;
+
+      applyVerletStrike(state, mesh, Math.floor(mesh.vertexCount * 0.25), 0.9, 0.65);
+
+      let peak = 0;
+      let rmsSq = 0;
+      const steps = 12000;
+      for (let i = 0; i < steps; i++) {
+        stepVerlet(state, {
+          c2,
+          dt,
+          linearDamp: 1.8,
+          nonlinearity: 0.18,
+          dampActive: false,
+          dampVertex: 0,
+          dampStrength: 0,
+        });
+        const [l, r] = sampleStereoPickups(state, pickups);
+        const m = Math.max(Math.abs(l), Math.abs(r));
+        if (m > peak) peak = m;
+        rmsSq += 0.5 * (l * l + r * r);
+      }
+
+      const rms = Math.sqrt(rmsSq / steps);
+      let meanU = 0;
+      for (let i = 0; i < state.u.length; i++) meanU += state.u[i];
+      meanU /= state.u.length;
+
+      expect(Math.abs(meanU)).toBeLessThan(0.05);
+      expect(peak).toBeLessThan(3.0);
+      expect(rms).toBeGreaterThan(0.015);
+    });
+  }
+
+  it('all 6 strings on non-newtonian-strings produce audible stereo pickup RMS', () => {
+    const mesh = buildManifold('non-newtonian-strings', -0.6, 0.14);
+    const spec = solveEigenmodes(mesh, 12);
+    const csr = buildCSR(mesh);
+    const pickups = buildStereoPickups(mesh);
+    const omega1 = 2 * Math.PI * 130.8;
+    const c2 = (omega1 * omega1) / spec.fundamentalEigenvalue;
+    const dt = 1 / 48000;
+
+    expect(mesh.stringGroups?.length).toBe(6);
+
+    for (let s = 0; s < 6; s++) {
+      const grp = mesh.stringGroups![s];
+      const pluckIdx = grp[Math.floor(grp.length * 0.45)];
+      const state = createVerletState(csr, mesh.hasDcMode);
+      applyVerletStrike(state, mesh, pluckIdx, 0.9, 0.62);
+
+      let rmsSq = 0;
+      const steps = 8000;
+      for (let i = 0; i < steps; i++) {
+        stepVerlet(state, {
+          c2,
+          dt,
+          linearDamp: 1.6,
+          nonlinearity: 0.25,
+          dampActive: false,
+          dampVertex: 0,
+          dampStrength: 0,
+        });
+        const [l, r] = sampleStereoPickups(state, pickups);
+        rmsSq += 0.5 * (l * l + r * r);
+      }
+
+      const rms = Math.sqrt(rmsSq / steps);
+      expect(rms).toBeGreaterThan(0.015);
+    }
+  });
+});
+

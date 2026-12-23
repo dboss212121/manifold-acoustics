@@ -1,13 +1,13 @@
 /**
- * Self-contained AudioWorkletProcessor code loaded via Blob URL so it works
- * identically under Vite dev server and vite-plugin-singlefile production builds.
+ * Self-contained AudioWorkletProcessor code loaded via Blob / data URL so it works
+ * identically under Vite dev server, GitHub Pages, and single-file builds.
  *
  * Dual-engine DSP:
  *  1. Symplectic Störmer-Verlet wave solver directly on the discrete manifold CSR mesh
- *     with Kirchhoff nonlinear pitch glide, non-Newtonian shear-thickening damping,
- *     Gaussian mallet strike, continuous stick-slip bowing, and localized damping.
- *  2. 8-voice polyphonic modal resonator bank driven by the exact solved eigenmode
- *     ratios (f_m / f_1) for in-tune polyphonic chords & Web MIDI / MPE expression.
+ *     with zero-net-momentum strikes (no DC pinning on Klein/Möbius), DC drift removal,
+ *     multi-vertex stereo pickups (all 6 strings audible), Kirchhoff nonlinear pitch glide,
+ *     shear-thickening damping, stick-slip bowing, and localized damping.
+ *  2. 8-voice polyphonic modal resonator bank driven by exact solved eigenmode ratios.
  *  3. Compact 4-delay Hadamard FDN stereo acoustic reverb.
  */
 export const WORKLET_PROCESSOR_CODE = `
@@ -21,24 +21,28 @@ class ManifoldProcessor extends AudioWorkletProcessor {
     this.colIdx = new Int32Array(0);
     this.weights = new Float32Array(0);
     this.invAreas = new Float32Array(0);
+    this.areas = new Float32Array(0);
     this.fixed = new Uint8Array(0);
-    this.pos = new Float32Array(0); // 3 * N for spatial strike kernels
+    this.pos = new Float32Array(0);
     this.u = new Float32Array(0);
     this.v = new Float32Array(0);
     this.accel = new Float32Array(0);
     this.lambda1 = 1.0;
     this.lambdaBound = 100.0;
-    this.pickups = [0, 1];
+    this.pickupIdxL = new Int32Array(0);
+    this.pickupWtL = new Float32Array(0);
+    this.pickupIdxR = new Int32Array(0);
+    this.pickupWtR = new Float32Array(0);
     this.hasDcMode = false;
 
     // --- Synthesis parameters ---
-    this.basePitchHz = 110.0;
-    this.hardness = 0.55;
-    this.damping = 0.28;
-    this.nonlinearity = 0.22;
-    this.reverbMix = 0.34;
-    this.pickupSpread = 0.85;
-    this.volume = 0.72;
+    this.basePitchHz = 124.0;
+    this.hardness = 0.56;
+    this.damping = 0.22;
+    this.nonlinearity = 0.24;
+    this.reverbMix = 0.42;
+    this.pickupSpread = 0.88;
+    this.volume = 0.82;
 
     // Live interactive gestures
     this.bowActive = false;
@@ -103,6 +107,10 @@ class ManifoldProcessor extends AudioWorkletProcessor {
         this.colIdx = new Int32Array(msg.colIdx);
         this.weights = new Float32Array(msg.weights);
         this.invAreas = new Float32Array(msg.invAreas);
+        this.areas = new Float32Array(this.N);
+        for (let i = 0; i < this.N; i++) {
+          this.areas[i] = 1.0 / Math.max(1e-7, this.invAreas[i]);
+        }
         this.fixed = new Uint8Array(msg.fixed);
         this.pos = new Float32Array(msg.positions);
         this.u = new Float32Array(this.N);
@@ -110,17 +118,18 @@ class ManifoldProcessor extends AudioWorkletProcessor {
         this.accel = new Float32Array(this.N);
         this.lambda1 = Math.max(1e-5, msg.lambda1 || 1.0);
         this.lambdaBound = Math.max(1e-4, msg.lambdaBound || 100.0);
-        this.pickups = msg.pickups || [0, Math.min(1, this.N - 1)];
+        this.pickupIdxL = new Int32Array(msg.pickupIdxL || [0]);
+        this.pickupWtL = new Float32Array(msg.pickupWtL || [1]);
+        this.pickupIdxR = new Int32Array(msg.pickupIdxR || [Math.min(1, this.N - 1)]);
+        this.pickupWtR = new Float32Array(msg.pickupWtR || [1]);
         this.hasDcMode = !!msg.hasDcMode;
 
-        // Update modal resonator ratios
         const ratios = msg.modeRatios || [];
         this.modeCount = Math.min(this.maxModes, ratios.length);
         for (let m = 0; m < this.modeCount; m++) {
           this.modeRatios[m] = ratios[m];
           this.modeWeights[m] = 1.0 / Math.pow(m + 1, 0.55);
         }
-        // Recalculate coefficients for active voices
         for (let vi = 0; vi < this.maxVoices; vi++) {
           const voice = this.voices[vi];
           if (voice.active) this.updateVoiceCoeffs(voice);
@@ -148,8 +157,8 @@ class ManifoldProcessor extends AudioWorkletProcessor {
         if (shape && shape.length === this.N) {
           for (let i = 0; i < this.N; i++) {
             if (!this.fixed[i]) {
-              this.u[i] += shape[i] * amp * 0.22;
-              this.v[i] += shape[i] * amp * 160.0;
+              this.u[i] += shape[i] * amp * 0.18;
+              this.v[i] += shape[i] * amp * 190.0;
             }
           }
         }
@@ -200,27 +209,38 @@ class ManifoldProcessor extends AudioWorkletProcessor {
     const ty = this.pos[idx * 3 + 1];
     const tz = this.pos[idx * 3 + 2];
 
-    // Harder mallet = tighter spatial Gaussian = brighter overtone spectrum
-    const sigma = 0.08 + (1.0 - hardness) * 0.42;
+    const sigma = 0.09 + (1.0 - hardness) * 0.38;
     const inv2s2 = 1.0 / (2.0 * sigma * sigma);
-    const velScale = (280.0 + hardness * 980.0) * velocity;
+    const velScale = (220.0 + hardness * 620.0) * velocity;
+
+    const kernel = new Float32Array(this.N);
+    let weightedSum = 0;
+    let areaSum = 0;
 
     for (let i = 0; i < this.N; i++) {
       if (this.fixed[i]) continue;
       const dx = this.pos[i * 3] - tx;
       const dy = this.pos[i * 3 + 1] - ty;
       const dz = this.pos[i * 3 + 2] - tz;
-      const d2 = dx * dx + dy * dy + dz * dz;
-      const g = Math.exp(-d2 * inv2s2);
-      if (g > 0.005) {
-        this.v[i] += g * velScale;
-      }
+      const g = Math.exp(-(dx * dx + dy * dy + dz * dz) * inv2s2);
+      if (g > 0.005) kernel[i] = g;
+      const a = this.areas[i];
+      weightedSum += kernel[i] * a;
+      areaSum += a;
+    }
+
+    // Zero-net-momentum strike on free/closed manifolds prevents pinning to the clamp wall!
+    const mean = this.hasDcMode && areaSum > 0 ? weightedSum / areaSum : 0;
+
+    for (let i = 0; i < this.N; i++) {
+      if (this.fixed[i]) continue;
+      const dv = (kernel[i] - mean) * velScale;
+      if (dv !== 0) this.v[i] += dv;
     }
   }
 
   triggerNote(midi, velocity, strikePos) {
     if (this.modeCount === 0) return;
-    // Choose free voice or steal oldest
     let v = this.voices.find(vc => !vc.active);
     if (!v) {
       v = this.voices.reduce((oldest, cur) => (cur.age > oldest.age ? cur : oldest), this.voices[0]);
@@ -240,11 +260,9 @@ class ManifoldProcessor extends AudioWorkletProcessor {
     const brightness = 0.35 + this.hardness * 0.65;
     for (let m = 0; m < this.maxModes; m++) {
       if (m < this.modeCount) {
-        // Spatial comb-like excitation across modes based on strikePos
         const spatial = Math.abs(Math.sin((m + 1) * Math.PI * (0.12 + strikePos * 0.72)));
-        const rolloff = Math.pow(m + 1, -(1.35 - brightness * 0.85));
-        const amp = velocity * (0.28 + 0.72 * spatial) * rolloff * 0.42;
-        v.zr[m] = amp;
+        const rolloff = Math.pow(m + 1, -(1.32 - brightness * 0.82));
+        v.zr[m] = velocity * (0.3 + 0.7 * spatial) * rolloff * 0.45;
         v.zi[m] = 0;
       } else {
         v.zr[m] = 0;
@@ -253,10 +271,9 @@ class ManifoldProcessor extends AudioWorkletProcessor {
     }
     this.updateVoiceCoeffs(v);
 
-    // Also tickle the live visual mesh softly so chords ripple the 3D surface!
     if (this.N > 0) {
       const targetVertex = Math.abs(midi * 17 + 5) % this.N;
-      this.applyStrike(targetVertex, velocity * 0.26, this.hardness);
+      this.applyStrike(targetVertex, velocity * 0.24, this.hardness);
     }
   }
 
@@ -273,7 +290,7 @@ class ManifoldProcessor extends AudioWorkletProcessor {
   updateVoiceCoeffs(voice) {
     const dt = 1.0 / sampleRate;
     const nyquist = sampleRate * 0.44;
-    const baseDecay = 0.45 + this.damping * 5.2;
+    const baseDecay = 0.42 + this.damping * 5.0;
     const nlDetune = this.nonlinearity * 0.008;
 
     for (let m = 0; m < this.modeCount; m++) {
@@ -300,28 +317,29 @@ class ManifoldProcessor extends AudioWorkletProcessor {
     const blockLen = outL.length;
     const dt = 1.0 / sampleRate;
 
-    // Physical wave speed squared mapping fundamental eigenmode lambda1 -> basePitchHz
     const omega1 = 2.0 * Math.PI * this.basePitchHz;
     const c2Base = (omega1 * omega1) / this.lambda1;
     const maxC2 = c2Base * (1.0 + this.nonlinearity * 1.15);
     const stability = Math.sqrt(Math.max(1e-8, maxC2 * this.lambdaBound)) * dt;
-    const substeps = this.N > 0 ? Math.max(1, Math.min(6, Math.ceil(stability / 1.15))) : 1;
+    const substeps = this.N > 0 ? Math.max(1, Math.min(8, Math.ceil(stability / 1.12))) : 1;
     const h = dt / substeps;
 
-    const linearDamp = 0.45 + this.damping * 6.8;
+    const linearDamp = 0.45 + this.damping * 6.5;
     const shearK = this.nonlinearity * 1.65;
-    const pL = this.pickups[0] | 0;
-    const pR = this.pickups[1] | 0;
     const spread = this.pickupSpread;
     const wet = this.reverbMix;
-    const dry = 1.0 - wet * 0.35;
-    const masterGain = this.volume * 0.65;
+    const dry = 1.0 - wet * 0.32;
+    const masterGain = this.volume * 0.92;
+
+    const pIdxL = this.pickupIdxL;
+    const pWtL = this.pickupWtL;
+    const pIdxR = this.pickupIdxR;
+    const pWtR = this.pickupWtR;
 
     for (let s = 0; s < blockLen; s++) {
       let meshL = 0;
       let meshR = 0;
 
-      // 1. Symplectic Störmer-Verlet step on the discrete manifold
       if (this.N > 0) {
         for (let sub = 0; sub < substeps; sub++) {
           let strain = 0;
@@ -350,14 +368,13 @@ class ManifoldProcessor extends AudioWorkletProcessor {
               : 1.0;
           const effC2 = c2Base * kirchhoff;
 
-          // Stick-slip bow excitation
           let bowForce = 0;
           if (this.bowActive) {
-            this.bowPhase += 2.0 * Math.PI * this.basePitchHz * 0.5 * h;
-            const targetV = (this.bowVelocity * 2.4) * Math.sin(this.bowPhase * 0.03 + 1.0);
+            this.bowPhase += 2.0 * Math.PI * this.basePitchHz * h;
+            const targetV = (this.bowVelocity * 38.0) * Math.sin(this.bowPhase * 0.17 + 1.0);
             const dv = this.v[this.bowVertex] - targetV;
-            const stick = Math.exp(-dv * dv * 0.008);
-            bowForce = -this.bowPressure * 950.0 * dv * (0.12 + 0.88 * stick) * 0.025;
+            const stick = Math.exp(-dv * dv * 0.004);
+            bowForce = -this.bowPressure * 820.0 * dv * (0.14 + 0.86 * stick) * 0.032;
             if (!Number.isFinite(bowForce)) bowForce = 0;
           }
 
@@ -385,21 +402,39 @@ class ManifoldProcessor extends AudioWorkletProcessor {
           }
         }
 
-        const rawL = this.u[pL] * 0.9;
-        const rawR = this.u[pR] * 0.9;
-        // DC blocker (keeps closed Klein / free Möbius DC mode silent)
+        // Gentle DC drift removal for closed/free manifolds
+        if (this.hasDcMode) {
+          let sumU = 0;
+          let sumV = 0;
+          for (let i = 0; i < this.N; i++) {
+            sumU += this.u[i];
+            sumV += this.v[i];
+          }
+          const meanU = sumU / this.N;
+          const meanV = sumV / this.N;
+          for (let i = 0; i < this.N; i++) {
+            this.u[i] -= meanU * 0.12;
+            this.v[i] -= meanV * 0.08;
+          }
+        }
+
+        let rawL = 0;
+        for (let k = 0; k < pIdxL.length; k++) rawL += this.u[pIdxL[k]] * pWtL[k];
+        let rawR = 0;
+        for (let k = 0; k < pIdxR.length; k++) rawR += this.u[pIdxR[k]] * pWtR[k];
+        rawL *= 1.65;
+        rawR *= 1.65;
+
         const dcL = rawL - this.dcX1L + 0.996 * this.dcY1L;
         this.dcX1L = rawL; this.dcY1L = dcL;
         const dcR = rawR - this.dcX1R + 0.996 * this.dcY1R;
         this.dcX1R = rawR; this.dcY1R = dcR;
 
-        // Stereo pickup spread blending
         const mid = 0.5 * (dcL + dcR);
         meshL = mid + (dcL - mid) * spread;
         meshR = mid + (dcR - mid) * spread;
       }
 
-      // 2. Polyphonic Modal Resonator Bank
       let modL = 0;
       let modR = 0;
       for (let vi = 0; vi < this.maxVoices; vi++) {
@@ -430,7 +465,6 @@ class ManifoldProcessor extends AudioWorkletProcessor {
       const inL = meshL + modL;
       const inR = meshR + modR;
 
-      // 3. 4-delay Hadamard FDN Reverb
       const bufs = this.fdnBufs;
       const idxs = this.fdnIdx;
       const lps = this.fdnLp;
@@ -461,12 +495,10 @@ class ManifoldProcessor extends AudioWorkletProcessor {
       const revL = (d0 + d2) * 0.5;
       const revR = (d1 + d3) * 0.5;
 
-      // Warm soft-clipper output
       outL[s] = Math.tanh((inL * dry + revL * wet) * masterGain);
       outR[s] = Math.tanh((inR * dry + revR * wet) * masterGain);
     }
 
-    // Visual snapshot post back to main thread
     this.samplesSinceVisual += blockLen;
     if (this.N > 0 && this.samplesSinceVisual >= this.visualInterval) {
       this.samplesSinceVisual = 0;

@@ -4,6 +4,7 @@ import { solveEigenmodes } from './math/eigensolver';
 import { buildManifold } from './math/manifolds';
 import type { EigenSpectrum, ManifoldId, ManifoldMesh, SynthParams } from './math/types';
 import { ManifoldCanvas, type InteractionTool, type ProjectionMode } from './render/manifoldCanvas';
+import { GuideModal } from './ui/guideModal';
 import { MicroKeyboard } from './ui/keyboard';
 import { PRESETS } from './ui/presets';
 import { SpectrumBar } from './ui/spectrumBar';
@@ -47,10 +48,16 @@ app.innerHTML = `
         <select class="preset-select" id="preset-select" aria-label="Instrument presets">
           ${PRESETS.map((p) => `<option value="${p.id}">${p.name}</option>`).join('')}
         </select>
+        <button type="button" class="guide-btn" id="btn-guide" aria-label="Open about and how to use guide">Guide</button>
         <span class="midi-badge" id="midi-badge">MIDI off</span>
         <button type="button" class="audio-btn" id="audio-toggle">
           <span class="audio-dot"></span>
           <span id="audio-label">Start Audio</span>
+          <span class="signal-meter" id="signal-meter" aria-hidden="true">
+            <span class="meter-bar" id="meter-b1"></span>
+            <span class="meter-bar" id="meter-b2"></span>
+            <span class="meter-bar" id="meter-b3"></span>
+          </span>
         </button>
       </div>
     </header>
@@ -74,11 +81,11 @@ app.innerHTML = `
 
         <div class="stage-readout">
           <span>K <strong id="hud-k">-3.20</strong></span>
-          <span>f₁ <strong id="hud-f1">98 Hz</strong></span>
+          <span>f₁ <strong id="hud-f1">124 Hz</strong></span>
           <span>DOFs <strong id="hud-dof">141</strong></span>
         </div>
 
-        <div class="stage-hint">Click surface to strike · Shift-drag or right-drag to orbit · Scroll to zoom</div>
+        <div class="stage-hint">Tap or click surface to strike · Shift-drag or right-drag to orbit · Scroll to zoom</div>
       </section>
 
       <aside class="control-rail" aria-label="Synthesis parameters">
@@ -107,20 +114,20 @@ app.innerHTML = `
         </div>
 
         <div class="control-section">
-          <div class="section-heading">Material & Excitation</div>
+          <div class="section-heading">Material &amp; Excitation</div>
           <div class="param-row">
             <div class="param-label-line">
               <label class="param-name" for="ctrl-pitch">Base Pitch (f₁)</label>
-              <span class="param-value" id="val-pitch">98 Hz</span>
+              <span class="param-value" id="val-pitch">124 Hz</span>
             </div>
-            <input type="range" class="fader" id="ctrl-pitch" min="55" max="330" step="1" value="98" />
+            <input type="range" class="fader" id="ctrl-pitch" min="55" max="330" step="1" value="124" />
           </div>
           <div class="param-row">
             <div class="param-label-line">
               <label class="param-name" for="ctrl-hardness">Mallet Hardness</label>
-              <span class="param-value" id="val-hardness">48%</span>
+              <span class="param-value" id="val-hardness">56%</span>
             </div>
-            <input type="range" class="fader" id="ctrl-hardness" min="0.05" max="1" step="0.01" value="0.48" />
+            <input type="range" class="fader" id="ctrl-hardness" min="0.05" max="1" step="0.01" value="0.56" />
           </div>
           <div class="param-row">
             <div class="param-label-line">
@@ -157,9 +164,9 @@ app.innerHTML = `
           <div class="param-row">
             <div class="param-label-line">
               <label class="param-name" for="ctrl-volume">Output Gain</label>
-              <span class="param-value" id="val-volume">78%</span>
+              <span class="param-value" id="val-volume">82%</span>
             </div>
-            <input type="range" class="fader" id="ctrl-volume" min="0" max="1" step="0.01" value="0.78" />
+            <input type="range" class="fader" id="ctrl-volume" min="0" max="1" step="0.01" value="0.82" />
           </div>
           <button type="button" class="strike-action-btn" id="btn-strike-center">Strike Center</button>
         </div>
@@ -187,36 +194,63 @@ let currentSpectrum: EigenSpectrum | null = null;
 let rebuildTimer = 0;
 
 const audio = new AudioEngine();
+const guideModal = new GuideModal();
 const audioBtn = document.getElementById('audio-toggle') as HTMLButtonElement;
 const audioLabel = document.getElementById('audio-label') as HTMLElement;
+const guideBtn = document.getElementById('btn-guide') as HTMLButtonElement;
 const midiBadge = document.getElementById('midi-badge') as HTMLElement;
 const hudK = document.getElementById('hud-k') as HTMLElement;
 const hudF1 = document.getElementById('hud-f1') as HTMLElement;
 const hudDof = document.getElementById('hud-dof') as HTMLElement;
 const manifoldBlurb = document.getElementById('manifold-blurb') as HTMLElement;
 const presetSelect = document.getElementById('preset-select') as HTMLSelectElement;
+const meterBars = [
+  document.getElementById('meter-b1') as HTMLElement,
+  document.getElementById('meter-b2') as HTMLElement,
+  document.getElementById('meter-b3') as HTMLElement,
+];
 
 function setAudioUiLive(live: boolean): void {
   audioBtn.classList.toggle('live', live);
   audioLabel.textContent = live ? 'Audio Live' : 'Start Audio';
 }
 
-async function activateAudio(): Promise<void> {
-  const ok = await audio.ensureRunning();
-  setAudioUiLive(ok);
+/**
+ * Synchronously unlocks Web Audio inside the gesture stack (essential for iOS Safari)
+ * and kicks off AudioWorklet loading in the background without blocking first sound.
+ */
+function unlockAndStart(): void {
+  audio.unlockSync();
+  setAudioUiLive(audio.isRunning());
+  void audio.ensureRunning().then((ok) => setAudioUiLive(ok));
 }
 
+// Smooth live signal meter loop
+let meterSmoothed = 0;
+function updateMeterLoop(): void {
+  const level = audio.getOutputLevel();
+  meterSmoothed = level > meterSmoothed ? level : meterSmoothed * 0.84;
+  const h1 = 22 + Math.min(78, meterSmoothed * 120);
+  const h2 = 22 + Math.min(78, meterSmoothed * 160);
+  const h3 = 22 + Math.min(78, meterSmoothed * 100);
+  meterBars[0].style.height = `${h1}%`;
+  meterBars[1].style.height = `${h2}%`;
+  meterBars[2].style.height = `${h3}%`;
+  requestAnimationFrame(updateMeterLoop);
+}
+requestAnimationFrame(updateMeterLoop);
+
 const canvas = new ManifoldCanvas(document.getElementById('manifold-canvas') as HTMLCanvasElement, {
-  onStrike: async (vertexIdx, velocity) => {
-    await activateAudio();
+  onStrike: (vertexIdx, velocity) => {
+    unlockAndStart();
     audio.strike(vertexIdx, velocity, params.hardness);
   },
-  onBow: async (active, vertexIdx, velocity) => {
-    if (active) await activateAudio();
-    audio.setBow(active, vertexIdx, 0.58, velocity);
+  onBow: (active, vertexIdx, velocity) => {
+    if (active) unlockAndStart();
+    audio.setBow(active, vertexIdx, 0.62, velocity);
   },
-  onDamp: async (active, vertexIdx) => {
-    if (active) await activateAudio();
+  onDamp: (active, vertexIdx) => {
+    if (active) unlockAndStart();
     audio.setDamp(active, vertexIdx, 0.9);
   },
 });
@@ -225,9 +259,9 @@ const spectrumBar = new SpectrumBar(document.getElementById('spectrum-dock') as 
   onHoverMode: (mode) => {
     canvas.setPreviewMode(mode ? mode.shape : null);
   },
-  onExciteMode: async (mode) => {
-    await activateAudio();
-    audio.exciteMode(mode.shape, 0.9);
+  onExciteMode: (mode) => {
+    unlockAndStart();
+    audio.exciteMode(mode.shape, 0.92, mode.index);
     canvas.setPreviewMode(mode.shape);
     setTimeout(() => {
       canvas.setPreviewMode(null);
@@ -236,8 +270,8 @@ const spectrumBar = new SpectrumBar(document.getElementById('spectrum-dock') as 
 });
 
 const keyboard = new MicroKeyboard(document.getElementById('keyboard-mount') as HTMLElement, {
-  onNoteOn: async (midi, velocity) => {
-    await activateAudio();
+  onNoteOn: (midi, velocity) => {
+    unlockAndStart();
     const strikePos = ((midi - 48) / 18) * 0.7 + 0.15;
     audio.noteOn(midi, velocity, strikePos);
     if (currentMesh) {
@@ -296,7 +330,7 @@ function rebuildManifold(gentleExcite = false): void {
 
   if (gentleExcite && audio.isRunning()) {
     const center = mesh.id === 'hyperbolic-drum' ? 0 : Math.floor(mesh.vertexCount * 0.25);
-    audio.strike(center, 0.72, params.hardness);
+    audio.strike(center, 0.78, params.hardness);
     canvas.triggerVisualRipple(center);
   }
 }
@@ -432,7 +466,6 @@ tabs.forEach((tab) => {
     const id = tab.dataset.manifold as ManifoldId;
     if (id === currentManifold) return;
     selectManifoldTab(id);
-    // Select first matching preset's natural curvature/warp for immediate musicality
     const preset = PRESETS.find((p) => p.manifold === id);
     if (preset) {
       params = { ...preset.params };
@@ -470,34 +503,46 @@ document.querySelectorAll<HTMLButtonElement>('[data-proj]').forEach((btn) => {
   });
 });
 
-// Audio toggle button
-audioBtn.addEventListener('click', async () => {
+// Guide modal trigger
+guideBtn.addEventListener('click', () => {
+  guideModal.open();
+});
+
+// Audio toggle button (synchronous unlock for mobile Safari)
+audioBtn.addEventListener('click', () => {
   if (audio.isRunning()) {
-    await audio.suspend();
-    setAudioUiLive(false);
+    void audio.suspend().then(() => setAudioUiLive(false));
   } else {
-    await activateAudio();
+    unlockAndStart();
     if (currentMesh) {
       const center = currentMesh.id === 'hyperbolic-drum' ? 0 : Math.floor(currentMesh.vertexCount * 0.25);
-      audio.strike(center, 0.85, params.hardness);
+      audio.strike(center, 0.88, params.hardness);
       canvas.triggerVisualRipple(center);
     }
   }
 });
 
 // Strike Center button
-document.getElementById('btn-strike-center')!.addEventListener('click', async () => {
-  await activateAudio();
+document.getElementById('btn-strike-center')!.addEventListener('click', () => {
+  unlockAndStart();
   if (currentMesh) {
     const target = currentMesh.id === 'hyperbolic-drum' ? 0 : Math.floor(currentMesh.vertexCount * 0.28);
-    audio.strike(target, 0.92, params.hardness);
+    audio.strike(target, 0.94, params.hardness);
     canvas.triggerVisualRipple(target);
   }
 });
 
-// Keep references live for clean debugging
-(window as unknown as { __manifold?: { spectrum: () => EigenSpectrum | null } }).__manifold = {
+// Debug inspection hook
+(window as unknown as {
+  __manifold?: {
+    spectrum: () => EigenSpectrum | null;
+    engineMode: () => string;
+    outputLevel: () => number;
+  };
+}).__manifold = {
   spectrum: () => currentSpectrum,
+  engineMode: () => audio.getEngineMode(),
+  outputLevel: () => audio.getOutputLevel(),
 };
 
 // Initial boot
