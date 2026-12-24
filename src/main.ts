@@ -1,4 +1,5 @@
 import './styles/index.css';
+import { AI_SONGS, AiSongPlayer, formatSongTime, resolveStrikeTarget } from './audio/aiSongs';
 import { AudioEngine } from './audio/audioEngine';
 import { solveEigenmodes } from './math/eigensolver';
 import { buildManifold } from './math/manifolds';
@@ -100,7 +101,13 @@ app.innerHTML = `
           <span>DOFs <strong id="hud-dof">141</strong></span>
         </div>
 
-        <div class="stage-hint">Tap or click surface to strike · Shift-drag or right-drag to orbit · Scroll to zoom</div>
+        <div class="stage-hint">Tap surface to strike · Shift-drag to orbit · Scroll to zoom</div>
+
+        <button type="button" class="ai-song-pill" id="btn-ai-song" aria-label="Play AI composition for this shape">
+          <span class="ai-pill-icon" id="ai-pill-icon" aria-hidden="true">&#9654;</span>
+          <span class="ai-pill-text" id="ai-pill-text">AI Tune: Saddle &amp; Timpani</span>
+          <span class="ai-pill-progress" id="ai-pill-progress" aria-hidden="true"></span>
+        </button>
       </section>
 
       <aside class="control-rail" aria-label="Synthesis parameters">
@@ -183,7 +190,10 @@ app.innerHTML = `
             </div>
             <input type="range" class="fader" id="ctrl-volume" min="0" max="1" step="0.01" value="0.82" />
           </div>
-          <button type="button" class="strike-action-btn" id="btn-strike-center">Strike Center</button>
+          <div class="action-pair">
+            <button type="button" class="strike-action-btn" id="btn-strike-center">Strike Center</button>
+            <button type="button" class="strike-action-btn ai-rail-btn" id="btn-ai-song-rail">&#9654; AI Tune</button>
+          </div>
         </div>
       </aside>
     </main>
@@ -469,6 +479,90 @@ document.querySelectorAll('.snap-btn').forEach((btn) => {
   });
 });
 
+const aiPillBtn = document.getElementById('btn-ai-song') as HTMLButtonElement;
+const aiPillIcon = document.getElementById('ai-pill-icon') as HTMLElement;
+const aiPillText = document.getElementById('ai-pill-text') as HTMLElement;
+const aiPillProgress = document.getElementById('ai-pill-progress') as HTMLElement;
+const aiRailBtn = document.getElementById('btn-ai-song-rail') as HTMLButtonElement;
+
+function updateAiSongPillIdle(): void {
+  const song = AI_SONGS[currentManifold];
+  aiPillBtn.classList.remove('playing');
+  aiRailBtn.classList.remove('playing');
+  aiPillIcon.innerHTML = '&#9654;';
+  aiPillText.textContent = `AI Tune: ${song.title}`;
+  aiPillProgress.style.width = '0%';
+  aiRailBtn.innerHTML = '&#9654; AI Tune';
+}
+
+const aiPlayer = new AiSongPlayer({
+  onStrike: (target, index, velocity, hardness) => {
+    if (!currentMesh) return;
+    const vIdx = resolveStrikeTarget(currentMesh, target, index);
+    audio.strike(vIdx, velocity, hardness ?? params.hardness);
+    canvas.triggerVisualRipple(vIdx);
+  },
+  onNoteOn: (midi, velocity, strikePos) => {
+    audio.noteOn(midi, velocity, strikePos);
+    keyboard.setNoteVisual(midi, true);
+    if (currentMesh) {
+      canvas.triggerVisualRipple((midi * 17 + 5) % currentMesh.vertexCount);
+    }
+  },
+  onNoteOff: (midi) => {
+    audio.noteOff(midi);
+    keyboard.setNoteVisual(midi, false);
+  },
+  onMode: (modeIndex, amplitude) => {
+    if (!currentSpectrum) return;
+    const mode = currentSpectrum.modes[modeIndex % currentSpectrum.modes.length];
+    if (!mode) return;
+    audio.exciteMode(mode.shape, amplitude, mode.index);
+    canvas.setPreviewMode(mode.shape);
+    window.setTimeout(() => {
+      canvas.setPreviewMode(null);
+    }, 680);
+  },
+  onParam: (patch, rebuild) => {
+    params = { ...params, ...patch };
+    syncSlidersFromParams();
+    if (rebuild) {
+      rebuildManifold(false);
+    } else {
+      audio.updateParams(patch);
+    }
+  },
+  onProgress: (elapsed, duration, sectionLabel, playing) => {
+    if (!playing) {
+      updateAiSongPillIdle();
+      return;
+    }
+    const song = AI_SONGS[currentManifold];
+    aiPillBtn.classList.add('playing');
+    aiRailBtn.classList.add('playing');
+    aiPillIcon.innerHTML = '&#9632;';
+    const sect = sectionLabel ? ` · ${sectionLabel}` : '';
+    aiPillText.textContent = `${song.title} · ${formatSongTime(elapsed)} / ${formatSongTime(duration)}${sect}`;
+    aiPillProgress.style.width = `${Math.min(100, (elapsed / Math.max(1, duration)) * 100)}%`;
+    aiRailBtn.innerHTML = `&#9632; ${formatSongTime(elapsed)}`;
+  },
+  onEnded: () => {
+    updateAiSongPillIdle();
+  },
+});
+
+function toggleAiSong(): void {
+  if (aiPlayer.isPlaying()) {
+    aiPlayer.stop(true);
+    return;
+  }
+  unlockAndStart();
+  aiPlayer.play(currentManifold);
+}
+
+aiPillBtn.addEventListener('click', toggleAiSong);
+aiRailBtn.addEventListener('click', toggleAiSong);
+
 // Manifold tabs
 const tabs = document.querySelectorAll<HTMLButtonElement>('.manifold-tab');
 function selectManifoldTab(id: ManifoldId): void {
@@ -480,6 +574,7 @@ tabs.forEach((tab) => {
   tab.addEventListener('click', () => {
     const id = tab.dataset.manifold as ManifoldId;
     if (id === currentManifold) return;
+    aiPlayer.stop(false);
     selectManifoldTab(id);
     const preset = PRESETS.find((p) => p.manifold === id);
     if (preset) {
@@ -487,6 +582,7 @@ tabs.forEach((tab) => {
       presetSelect.value = preset.id;
       syncSlidersFromParams();
     }
+    updateAiSongPillIdle();
     rebuildManifold(true);
   });
 });
@@ -495,9 +591,11 @@ tabs.forEach((tab) => {
 presetSelect.addEventListener('change', () => {
   const preset = PRESETS.find((p) => p.id === presetSelect.value);
   if (!preset) return;
+  aiPlayer.stop(false);
   params = { ...preset.params };
   selectManifoldTab(preset.manifold);
   syncSlidersFromParams();
+  updateAiSongPillIdle();
   rebuildManifold(true);
 });
 
@@ -583,4 +681,5 @@ document.getElementById('btn-strike-center')!.addEventListener('click', () => {
 
 // Initial boot
 syncSlidersFromParams();
+updateAiSongPillIdle();
 rebuildManifold(false);

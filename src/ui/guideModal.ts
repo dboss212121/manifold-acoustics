@@ -89,6 +89,141 @@ export class GuideModal {
           </section>
 
           <section class="guide-section">
+            <h3>Every Button &amp; Slider Explained</h3>
+            <div class="ref-groups">
+              <div class="ref-group">
+                <h4>Top Bar &amp; AI Song</h4>
+                <dl class="ref-list">
+                  <div>
+                    <dt>Instrument Tabs</dt>
+                    <dd>Switch between <code>Drum</code>, <code>Klein</code>, <code>Möbius</code>, <code>Strings</code>, <code>Tesseract</code>, <code>Wormhole</code>, and <code>Fractal</code>. Each loads a matching preset and stops any running AI tune.</dd>
+                  </div>
+                  <div>
+                    <dt>Preset Dropdown</dt>
+                    <dd>Jump directly to 9 curated sounds (e.g., <em>Euclidean Timpani</em>, <em>Hypercube Glass Bell</em>, <em>Einstein–Rosen Choir</em>) with pre-tuned geometry and material sliders.</dd>
+                  </div>
+                  <div>
+                    <dt>Guide</dt>
+                    <dd>Opens this field manual anytime. Close with <code>&times;</code>, <code>Escape</code>, or clicking outside.</dd>
+                  </div>
+                  <div>
+                    <dt>MIDI Badge</dt>
+                    <dd>Shows USB/Bluetooth MIDI status. Supports notes, pitch bend, aftertouch pressure, and MPE slide (<code>CC74</code> bends <em>Curvature K</em> live).</dd>
+                  </div>
+                  <div>
+                    <dt>Start Audio / Audio Live</dt>
+                    <dd>Unlocks or pauses the audio engine. The 3 tiny meter bars inside pulse whenever real sound is leaving the synth.</dd>
+                  </div>
+                  <div>
+                    <dt>AI Tune Pill</dt>
+                    <dd>Plays a bespoke 1–1.5 min algorithmic tune composed specifically for the active shape—combining live strikes, melodies, eigenmode swells, and geometry morphs in real time.</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="ref-group">
+                <h4>Canvas Tools &amp; Live Readout</h4>
+                <dl class="ref-list">
+                  <div>
+                    <dt>Strike</dt>
+                    <dd>Default mallet/pluck tool. Tap or drag quickly across the surface to hit vertices with velocity scaled to your movement.</dd>
+                  </div>
+                  <div>
+                    <dt>Bow</dt>
+                    <dd>Hold and drag on the surface for continuous stick-slip friction—turns any geometry into a haunting singing bowl or bowed glass.</dd>
+                  </div>
+                  <div>
+                    <dt>Damp</dt>
+                    <dd>Hold a finger/cursor on one spot to mute it heavily, isolating higher harmonic overtones everywhere else.</dd>
+                  </div>
+                  <div>
+                    <dt>Orbit</dt>
+                    <dd>Drag to rotate the 3D camera without making sound (you can also Shift-drag or right-drag anytime, and scroll to zoom).</dd>
+                  </div>
+                  <div>
+                    <dt>3D / Flat</dt>
+                    <dd>Morphs between the 3D curved immersion and a flat top-down intrinsic map (great for seeing Poincaré hyperbolic spacing or the Tesseract octagon).</dd>
+                  </div>
+                  <div>
+                    <dt>HUD (K · f₁ · DOFs)</dt>
+                    <dd>Shows current curvature <code>K</code>, fundamental pitch <code>f₁</code> in Hz, and active vibrating mesh points (degrees of freedom).</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="ref-group">
+                <h4>Geometry Controls</h4>
+                <dl class="ref-list">
+                  <div>
+                    <dt>Gaussian Curvature K</dt>
+                    <dd>The star knob—changes the rules of space: bends the <strong>Drum</strong> from saddle gong (<code>&lt;0</code>) through flat timpani (<code>0</code>) to spherical bell (<code>&gt;0</code>); tightens/flares the <strong>Klein</strong> neck &amp; <strong>Möbius</strong> rim; stretches <strong>Strings</strong> tuning; breaks 4D <em>W</em>-axis symmetry on <strong>Tesseract</strong>; pinches/widens the <strong>Wormhole</strong> throat; and shifts radial fractal conductance on <strong>Sierpiński</strong>.</dd>
+                  </div>
+                  <div>
+                    <dt>-3.0 Hyp / 0.0 Flat / +1.35 Sph</dt>
+                    <dd>Instant snap buttons to hear negative hyperbolic, flat Euclidean (real-world Bessel reference), and positive spherical curvature side by side.</dd>
+                  </div>
+                  <div>
+                    <dt>Topology Warp</dt>
+                    <dd>Adds directional asymmetry: ovalizes the drum &amp; radial/ring tension, shifts Klein aspect ratio, widens Möbius ribbon, raises string bridge coupling, turns the Tesseract inside-out in 4D, imbalances Wormhole upper/lower sheets, or adds 3-lobe twist to the Fractal.</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="ref-group">
+                <h4>Material &amp; Acoustic Space</h4>
+                <dl class="ref-list">
+                  <div>
+                    <dt>Base Pitch (f₁)</dt>
+                    <dd>Tunes the lowest fundamental resonance (<code>55–330 Hz</code>). Lower values sound cavernous and gong-like; higher values ring crisp and bell-like (great on phone speakers).</dd>
+                  </div>
+                  <div>
+                    <dt>Mallet Hardness</dt>
+                    <dd>Sets the sharpness of each strike. Low = wide, soft felt mallet (warm bass). High = narrow, hard metal/glass striker (bright, sparkling overtones).</dd>
+                  </div>
+                  <div>
+                    <dt>Sustain / Damping</dt>
+                    <dd>Controls how fast vibrations die out. Low = long singing cathedral decay. High = short, tight, percussive thud.</dd>
+                  </div>
+                  <div>
+                    <dt>Fluid Nonlinearity</dt>
+                    <dd>Adds real large-amplitude physics: loud hits momentarily glide pitch upward (Kirchhoff tension stiffening) and trigger shear-thickening resistance like cornstarch &amp; water.</dd>
+                  </div>
+                  <div>
+                    <dt>Hall Reverb</dt>
+                    <dd>Blends in the stereo 4-delay Hadamard concert-hall reverb for lush spatial tail and depth.</dd>
+                  </div>
+                  <div>
+                    <dt>Pickup Spread</dt>
+                    <dd>Width between the copper <code>L</code> and teal <code>R</code> microphones. <code>0%</code> = centered mono; <code>100%</code> = dramatic wide stereo (especially wild on Wormhole).</dd>
+                  </div>
+                  <div>
+                    <dt>Output Gain</dt>
+                    <dd>Master volume feeding the built-in safety limiter so loud chords stay warm without harsh clipping.</dd>
+                  </div>
+                  <div>
+                    <dt>Strike Center</dt>
+                    <dd>Triggers an immediate mallet hit on the manifold's sweet spot (4-way corner on Tesseract, Upper sheet on Wormhole, center on Drum).</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div class="ref-group ref-group-wide">
+                <h4>Bottom Dock Instruments</h4>
+                <dl class="ref-list ref-list-two">
+                  <div>
+                    <dt>Eigenmode Spectrum</dt>
+                    <dd>Shows every exact overtone ratio (<code>f_k / f₁</code>) solved from the shape's geometry. Dotted teal ticks mark textbook references (Bessel zeros for drums, integers for strings). Hover any bar to see its Chladni standing-wave shape live on the 3D surface; click it to ring that pure overtone alone.</dd>
+                  </div>
+                  <div>
+                    <dt>Modal Keyboard</dt>
+                    <dd>8-voice polyphonic keyboard (<code>C3–F4</code>) whose voices are sculpted from the active shape's exact overtone fingerprint. Tap keys, press computer keys <code>A</code> through <code>'</code>, or connect MIDI. Playing highlights keys and ripples the 3D mesh.</dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+          </section>
+
+          <section class="guide-section">
             <h3>Under the Hood</h3>
             <p class="guide-prose">
               There are zero audio samples or standard oscillator patches here. Every time you bend <strong>Gaussian Curvature K</strong> or <strong>Topology Warp</strong>, Manifold Acoustics rebuilds the discrete Laplace–Beltrami operator on the mesh and solves its exact eigenvalues and mode shapes in real time (~49 ms) using Householder tridiagonalization and implicit QL iteration. Audio runs through a dual engine: a symplectic Störmer–Verlet wave solver on the 3D surface plus an 8-voice polyphonic modal resonator bank—with automatic native Web Audio modal synthesis fallback on restricted mobile browsers—into a gentle safety limiter and stereo reverb.

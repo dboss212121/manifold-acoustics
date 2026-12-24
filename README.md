@@ -32,8 +32,16 @@ A real-time non-Euclidean physical-modeling synthesizer built with zero runtime 
 
 ## Controls & Shortcuts
 
+- **AI Tune button (bottom-right of canvas or right rail):** Plays a bespoke 1–1.5 minute composition crafted for the active shape—combining live strikes, melodies, eigenmode swells, and real-time geometry morphs:
+  - *Saddle & Timpani* (Hyperbolic Drum, ~81s)
+  - *Inside-Out Glass Waltz* (Klein Bottle, ~81s)
+  - *Half-Twist Perpetual Motion* (Möbius Ribbon, ~75s)
+  - *Oobleck Groove* (Fluid Strings, ~82s)
+  - *Zeeman Cathedral* (4D Tesseract, ~85s)
+  - *Binaural Crossing* (Quantum Wormhole, ~86s)
+  - *Cantor Gamelan* (Fractal Sierpiński Gasket, ~77s)
 - **Click / tap surface:** Strike, bow, or damp directly at the picked vertex on the 3D manifold.
-- **Guide button:** Opens the built-in *About & Field Manual* with quick-start tips, phone audio checklist, and plain-English descriptions of each geometry.
+- **Guide button:** Opens the built-in *About & Field Manual* with quick-start tips, a complete explanation of every button and slider, phone audio checklist, and plain-English descriptions of all 7 geometries.
 - **Shift-drag / right-drag / Orbit tool:** Rotate camera; scroll wheel to zoom.
 - **3D / Flat toggle:** Smoothly morph between 3D immersion and flat intrinsic (Poincaré-like) projection.
 - **Eigenmode Spectrum:** Hover any spectral bar to preview its Chladni standing-wave shape on the manifold; click to excite that pure mode.
