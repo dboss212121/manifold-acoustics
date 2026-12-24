@@ -2,7 +2,10 @@ export type ManifoldId =
   | 'hyperbolic-drum'
   | 'klein-bottle'
   | 'mobius-ribbon'
-  | 'non-newtonian-strings';
+  | 'non-newtonian-strings'
+  | 'tesseract'
+  | 'wormhole'
+  | 'sierpinski';
 
 export interface Edge {
   a: number;
@@ -33,6 +36,14 @@ export interface ManifoldMesh {
   faces: Face[];
   /** Optional rendering-only line segments for 1D manifolds like strings */
   stringGroups?: number[][];
+  /** Optional 4D coordinates (4 floats per vertex: x,y,z,w) for live 4D rotation projection */
+  positions4D?: Float32Array;
+  /** Optional strut edge index pairs rendered as luminous vibrating beams */
+  beamEdges?: [number, number][];
+  /** Optional junction / anchor vertices highlighted in brass */
+  cornerVertices?: number[];
+  /** Optional ring of vertices highlighting the wormhole throat */
+  throatRing?: number[];
   pickups: [number, number];
   curvature: number;
   warp: number;

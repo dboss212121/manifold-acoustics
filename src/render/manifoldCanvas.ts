@@ -46,6 +46,7 @@ export class ManifoldCanvas {
   private displacement = new Float32Array(0);
   private previewShape: Float32Array | null = null;
   private previewPhase = 0;
+  private phase4D = 0;
 
   private yaw = 0.62;
   private pitch = 0.56;
@@ -292,6 +293,9 @@ export class ManifoldCanvas {
     const effPitch = this.projection === 'flat' ? lerp(this.pitch, targetPitch, this.projectionBlend * 0.95) : this.pitch;
 
     this.previewPhase += dt * 4.4;
+    if (this.projection === '3d') {
+      this.phase4D += dt * 0.36;
+    }
     this.strikeGlow = Math.max(0, this.strikeGlow - dt * 1.8);
 
     // Advance click ripples
@@ -345,20 +349,55 @@ export class ManifoldCanvas {
     const cy = h * 0.5;
 
     const previewAmp = this.previewShape ? Math.sin(this.previewPhase) * 0.24 : 0;
+    const isTesseract4D = mesh.id === 'tesseract' && !!mesh.positions4D;
+    const aXW = this.phase4D + mesh.warp * Math.PI * 1.1;
+    const aYW = this.phase4D * 0.62;
+    const caXW = Math.cos(aXW);
+    const saXW = Math.sin(aXW);
+    const caYW = Math.cos(aYW);
+    const saYW = Math.sin(aYW);
 
     // 1. Project vertices with live wave / eigenmode displacement
     for (let i = 0; i < N; i++) {
-      const bx = lerp(mesh.positions[i * 3], mesh.flatPositions[i * 3], this.projectionBlend);
-      const by = lerp(mesh.positions[i * 3 + 1], mesh.flatPositions[i * 3 + 1], this.projectionBlend);
-      const bz = lerp(mesh.positions[i * 3 + 2], mesh.flatPositions[i * 3 + 2], this.projectionBlend);
+      let bx0 = mesh.positions[i * 3];
+      let by0 = mesh.positions[i * 3 + 1];
+      let bz0 = mesh.positions[i * 3 + 2];
+      let nx0 = mesh.normals[i * 3];
+      let ny0 = mesh.normals[i * 3 + 1];
+      let nz0 = mesh.normals[i * 3 + 2];
+
+      if (isTesseract4D && mesh.positions4D) {
+        const x4 = mesh.positions4D[i * 4];
+        const y4 = mesh.positions4D[i * 4 + 1];
+        const z4 = mesh.positions4D[i * 4 + 2];
+        const w4 = mesh.positions4D[i * 4 + 3];
+        // XW then YW 4D rotation (classic hypercube inside-out turn!)
+        const rx4 = x4 * caXW - w4 * saXW;
+        const rw1 = x4 * saXW + w4 * caXW;
+        const ry4 = y4 * caYW - rw1 * saYW;
+        const rw2 = y4 * saYW + rw1 * caYW;
+        const p4 = 2.45 / Math.max(1.05, 2.45 - rw2);
+        bx0 = rx4 * p4 * 0.92;
+        by0 = ry4 * p4 * 0.92;
+        bz0 = z4 * p4 * 0.92;
+        const rLen = Math.hypot(bx0, by0, bz0) || 1;
+        nx0 = bx0 / rLen;
+        ny0 = by0 / rLen;
+        nz0 = bz0 / rLen;
+      }
+
+      const bx = lerp(bx0, mesh.flatPositions[i * 3], this.projectionBlend);
+      const by = lerp(by0, mesh.flatPositions[i * 3 + 1], this.projectionBlend);
+      const bz = lerp(bz0, mesh.flatPositions[i * 3 + 2], this.projectionBlend);
 
       const uVal = this.displacement[i] || 0;
       const modeVal = this.previewShape ? this.previewShape[i] * previewAmp : 0;
-      const disp = Math.max(-0.55, Math.min(0.55, uVal * 0.36 + modeVal));
+      const dispScale = isTesseract4D ? 0.24 : 0.36;
+      const disp = Math.max(-0.55, Math.min(0.55, uVal * dispScale + modeVal));
 
-      const nx = lerp(mesh.normals[i * 3], 0, this.projectionBlend);
-      const ny = lerp(mesh.normals[i * 3 + 1], 1, this.projectionBlend);
-      const nz = lerp(mesh.normals[i * 3 + 2], 0, this.projectionBlend);
+      const nx = lerp(nx0, 0, this.projectionBlend);
+      const ny = lerp(ny0, 1, this.projectionBlend);
+      const nz = lerp(nz0, 0, this.projectionBlend);
 
       const wx = bx + nx * disp;
       const wy = by + ny * disp;
@@ -382,11 +421,29 @@ export class ManifoldCanvas {
       this.projected[i].wz = rz;
     }
 
-    // Special ambient mirror plane for Non-Newtonian Strings
+    // Dispatch specialized renderer per manifold family
     if (mesh.id === 'non-newtonian-strings') {
       this.drawFluidStrings(ctx, mesh, previewAmp);
+    } else if (mesh.id === 'tesseract') {
+      this.drawTesseract(ctx, mesh);
     } else {
       this.drawShadedMesh(ctx, mesh, previewAmp);
+      if (mesh.id === 'wormhole' && mesh.throatRing && mesh.throatRing.length > 0) {
+        this.drawClosedRing(ctx, mesh.throatRing, 'rgba(229, 177, 108, 0.85)', 2.1);
+      }
+      if (mesh.id === 'sierpinski' && mesh.cornerVertices) {
+        for (const vi of mesh.cornerVertices) {
+          const p = this.projected[vi];
+          if (!p) continue;
+          ctx.beginPath();
+          ctx.arc(p.sx, p.sy, 4.2, 0, Math.PI * 2);
+          ctx.fillStyle = '#C9A26B';
+          ctx.fill();
+          ctx.strokeStyle = '#131312';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+        }
+      }
     }
 
     // Draw contact pickup rings (L = copper, R = teal)
@@ -520,8 +577,8 @@ export class ManifoldCanvas {
       ctx.lineWidth = 0.65;
       ctx.stroke();
 
-      // Highlight clamped Dirichlet rim on drums
-      if (mesh.id === 'hyperbolic-drum') {
+      // Highlight clamped Dirichlet rims on drums and wormhole mouths
+      if (mesh.id === 'hyperbolic-drum' || mesh.id === 'wormhole') {
         const anyFixed = idx.some((vi) => mesh.fixed[vi] === 1);
         if (anyFixed) {
           ctx.beginPath();
@@ -538,6 +595,97 @@ export class ManifoldCanvas {
           ctx.stroke();
         }
       }
+    }
+  }
+
+  private drawClosedRing(ctx: CanvasRenderingContext2D, ring: number[], color: string, lineWidth: number): void {
+    if (ring.length < 2) return;
+    ctx.beginPath();
+    for (let i = 0; i < ring.length; i++) {
+      const p = this.projected[ring[i]];
+      if (i === 0) ctx.moveTo(p.sx, p.sy);
+      else ctx.lineTo(p.sx, p.sy);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.stroke();
+  }
+
+  private drawTesseract(ctx: CanvasRenderingContext2D, mesh: ManifoldMesh): void {
+    const beamEdges = mesh.beamEdges || [];
+    if (beamEdges.length === 0) return;
+
+    // Painter's sort: farthest strut segments drawn first
+    const sorted = beamEdges.map(([a, b]) => ({
+      a,
+      b,
+      depth: 0.5 * (this.projected[a].z + this.projected[b].z),
+    }));
+    sorted.sort((x, y) => y.depth - x.depth);
+
+    ctx.lineCap = 'round';
+    for (let i = 0; i < sorted.length; i++) {
+      const { a, b, depth } = sorted[i];
+      const pa = this.projected[a];
+      const pb = this.projected[b];
+
+      const va = this.previewShape ? this.previewShape[a] : (this.displacement[a] || 0) * 1.9;
+      const vb = this.previewShape ? this.previewShape[b] : (this.displacement[b] || 0) * 1.9;
+      const avg = 0.5 * (va + vb);
+      const mag = Math.min(1, Math.abs(avg));
+
+      // Depth attenuation keeps front 4D struts bright and back struts atmospheric
+      const depthFade = Math.max(0.32, Math.min(1, 0.78 - depth * 0.24));
+      let r: number, g: number, bCol: number;
+      if (avg >= 0) {
+        r = Math.round(lerp(182, 232, mag));
+        g = Math.round(lerp(154, 114, mag));
+        bCol = Math.round(lerp(116, 72, mag));
+      } else {
+        r = Math.round(lerp(168, 77, mag));
+        g = Math.round(lerp(150, 178, mag));
+        bCol = Math.round(lerp(118, 168, mag));
+      }
+
+      const alpha = Math.min(1, depthFade * (0.62 + 0.38 * mag));
+      const width = Math.max(1.2, (2.1 + mag * 2.2) * (0.72 + depthFade * 0.45));
+
+      ctx.beginPath();
+      ctx.moveTo(pa.sx, pa.sy);
+      ctx.lineTo(pb.sx, pb.sy);
+      ctx.strokeStyle = `rgba(${r},${g},${bCol},${alpha.toFixed(3)})`;
+      ctx.lineWidth = width;
+      ctx.stroke();
+
+      // Soft warm glow core on excited struts
+      if (mag > 0.25) {
+        ctx.strokeStyle = `rgba(255, 235, 200, ${(mag * 0.32 * depthFade).toFixed(3)})`;
+        ctx.lineWidth = width * 0.42;
+        ctx.stroke();
+      }
+    }
+
+    // Draw the 16 4-way hypercube corners sorted by depth
+    const corners = (mesh.cornerVertices || []).map((vi) => ({
+      vi,
+      z: this.projected[vi].z,
+    }));
+    corners.sort((x, y) => y.z - x.z);
+
+    for (const { vi, z } of corners) {
+      const p = this.projected[vi];
+      const v = this.previewShape ? this.previewShape[vi] : (this.displacement[vi] || 0) * 1.9;
+      const mag = Math.min(1, Math.abs(v));
+      const rad = Math.max(3.0, (4.2 + mag * 2.8) * Math.max(0.7, 1.05 - z * 0.14));
+
+      ctx.beginPath();
+      ctx.arc(p.sx, p.sy, rad, 0, Math.PI * 2);
+      ctx.fillStyle = mag > 0.18 ? (v > 0 ? '#E67D52' : '#58BDB4') : '#C9A26B';
+      ctx.fill();
+      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = '#131312';
+      ctx.stroke();
     }
   }
 

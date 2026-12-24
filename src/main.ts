@@ -26,6 +26,18 @@ const MANIFOLD_META: Record<ManifoldId, { short: string; blurb: string }> = {
     short: 'Fluid Strings',
     blurb: 'Six bridge-coupled strings with Kirchhoff pitch glide and shear-thickening non-Newtonian damping.',
   },
+  tesseract: {
+    short: '4D Tesseract',
+    blurb: '32 resonant struts meeting at 16 four-way 4D corners. K bends W-axis tension to split hyper-degenerate modes.',
+  },
+  wormhole: {
+    short: 'Quantum Wormhole',
+    blurb: 'Ellis–Morris–Thorne hourglass linking two universes. L/R pickups sit on opposite sheets; K pinches the throat.',
+  },
+  sierpinski: {
+    short: 'Sierpiński Gasket',
+    blurb: 'Level-4 fractal triangle (81 tiles, open voids) producing clustered, self-similar Strichartz overtone bands.',
+  },
 };
 
 const app = document.getElementById('app')!;
@@ -38,10 +50,13 @@ app.innerHTML = `
       </div>
 
       <nav class="manifold-tabs" role="tablist" aria-label="Manifold topology">
-        <button type="button" class="manifold-tab active" data-manifold="hyperbolic-drum" id="tab-hyperbolic-drum">Hyperbolic Drum</button>
-        <button type="button" class="manifold-tab" data-manifold="klein-bottle" id="tab-klein-bottle">Klein Bottle</button>
-        <button type="button" class="manifold-tab" data-manifold="mobius-ribbon" id="tab-mobius-ribbon">Möbius Ribbon</button>
-        <button type="button" class="manifold-tab" data-manifold="non-newtonian-strings" id="tab-non-newtonian-strings">Fluid Strings</button>
+        <button type="button" class="manifold-tab active" data-manifold="hyperbolic-drum" id="tab-hyperbolic-drum">Drum</button>
+        <button type="button" class="manifold-tab" data-manifold="klein-bottle" id="tab-klein-bottle">Klein</button>
+        <button type="button" class="manifold-tab" data-manifold="mobius-ribbon" id="tab-mobius-ribbon">Möbius</button>
+        <button type="button" class="manifold-tab" data-manifold="non-newtonian-strings" id="tab-non-newtonian-strings">Strings</button>
+        <button type="button" class="manifold-tab" data-manifold="tesseract" id="tab-tesseract">Tesseract</button>
+        <button type="button" class="manifold-tab" data-manifold="wormhole" id="tab-wormhole">Wormhole</button>
+        <button type="button" class="manifold-tab" data-manifold="sierpinski" id="tab-sierpinski">Fractal</button>
       </nav>
 
       <div class="topbar-right">
@@ -508,6 +523,27 @@ guideBtn.addEventListener('click', () => {
   guideModal.open();
 });
 
+function pickStrikeCenter(mesh: ManifoldMesh): number {
+  if (mesh.id === 'hyperbolic-drum') return 0;
+  if (mesh.id === 'tesseract') return 0; // 4-way hypercube corner for rich 4-way wave splitting & loud pickup
+  if (mesh.id === 'wormhole') return mesh.pickups[0]; // Upper Universe sheet -> tunnels to Lower!
+  if (mesh.id === 'sierpinski') {
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      if (mesh.fixed[i]) continue;
+      const d = Math.hypot(mesh.positions[i * 3], mesh.positions[i * 3 + 2]);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    return best;
+  }
+  const fallback = Math.floor(mesh.vertexCount * 0.28);
+  return mesh.fixed[fallback] ? mesh.pickups[0] : fallback;
+}
+
 // Audio toggle button (synchronous unlock for mobile Safari)
 audioBtn.addEventListener('click', () => {
   if (audio.isRunning()) {
@@ -515,7 +551,7 @@ audioBtn.addEventListener('click', () => {
   } else {
     unlockAndStart();
     if (currentMesh) {
-      const center = currentMesh.id === 'hyperbolic-drum' ? 0 : Math.floor(currentMesh.vertexCount * 0.25);
+      const center = pickStrikeCenter(currentMesh);
       audio.strike(center, 0.88, params.hardness);
       canvas.triggerVisualRipple(center);
     }
@@ -526,7 +562,7 @@ audioBtn.addEventListener('click', () => {
 document.getElementById('btn-strike-center')!.addEventListener('click', () => {
   unlockAndStart();
   if (currentMesh) {
-    const target = currentMesh.id === 'hyperbolic-drum' ? 0 : Math.floor(currentMesh.vertexCount * 0.28);
+    const target = pickStrikeCenter(currentMesh);
     audio.strike(target, 0.94, params.hardness);
     canvas.triggerVisualRipple(target);
   }

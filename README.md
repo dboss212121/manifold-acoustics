@@ -8,6 +8,9 @@ A real-time non-Euclidean physical-modeling synthesizer built with zero runtime 
 - **Klein Bottle** — Closed non-orientable surface with orientation-reversing gluing along one seam (`(i, Nv) -> ((Nu - i) % Nu, 0)`). No boundary, pure global resonances.
 - **Möbius Ribbon** — Single-sided half-twist strip with free Neumann edges (`(Nu, j) -> (0, Nv - 1 - j)`), producing shimmering beating overtone pairs.
 - **Non-Newtonian Strings** — Six bridge-coupled strings with Kirchhoff strain-energy pitch glide and velocity-dependent shear-thickening damping.
+- **4D Tesseract** — 4-dimensional hypercube (`144` vertices, `32` subdivided struts, `16` four-way corners) rotating live inside-out through the $W$-axis. Bending $K$ adjusts $W$-axis tension to split hyper-degenerate glass-bell modes into microtonal shimmer.
+- **Quantum Wormhole** — Ellis–Morris–Thorne hourglass (`180` vertices, `160` quads) bridging two separate universes across a curved throat. Stereo `L`/`R` pickups sit on opposite sheets so sound tunnels across the throat into tight doublet resonances when pinched ($K < 0$).
+- **Fractal Sierpiński Gasket** — Level-4 recursive triangle (`123` vertices, `243` edges, `81` facets, open self-similar voids) yielding clustered Strichartz overtone bands.
 
 ## Dual-Engine DSP Architecture
 

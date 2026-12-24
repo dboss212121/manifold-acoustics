@@ -632,6 +632,413 @@ export function buildNonNewtonianStrings(curvature: number, warp = 0): ManifoldM
   };
 }
 
+export function buildTesseract(curvature: number, warp = 0): ManifoldMesh {
+  const K = clamp(curvature, -4.8, 2.0);
+  const wParam = clamp(warp, -0.5, 0.5);
+  const S = 5; // segments per hypercube edge (4 interior nodes)
+  const interiorPerEdge = S - 1;
+  const cornerCount = 16;
+
+  // 16 corners of the 4D hypercube Q_4: bit0=x, bit1=y, bit2=z, bit3=w
+  const cornerCoords: [number, number, number, number][] = [];
+  for (let c = 0; c < cornerCount; c++) {
+    const x = c & 1 ? 1 : -1;
+    const y = c & 2 ? 1 : -1;
+    const z = c & 4 ? 1 : -1;
+    const w = c & 8 ? 1 : -1;
+    cornerCoords.push([x, y, z, w]);
+  }
+
+  // 32 undirected edges: pairs differing in exactly 1 bit
+  const macroEdges: { a: number; b: number; axis: number }[] = [];
+  for (let a = 0; a < cornerCount; a++) {
+    for (let axis = 0; axis < 4; axis++) {
+      if ((a & (1 << axis)) === 0) {
+        macroEdges.push({ a, b: a | (1 << axis), axis });
+      }
+    }
+  }
+
+  const N = cornerCount + macroEdges.length * interiorPerEdge; // 16 + 32*4 = 144
+  const positions4D = new Float32Array(N * 4);
+  const positions = new Float32Array(N * 3);
+  const flatPositions = new Float32Array(N * 3);
+  const normals = new Float32Array(N * 3);
+  const uvs = new Float32Array(N * 2);
+  const areas = new Float32Array(N);
+  const fixed = new Uint8Array(N); // all free (0), has DC mode
+  const edgeMap = new Map<number, Edge>();
+  const beamEdges: [number, number][] = [];
+  const cornerVertices: number[] = Array.from({ length: cornerCount }, (_, i) => i);
+
+  const ds = 1.0 / S;
+  const coordScale = 0.62;
+  // W-axis stiffness breaks 4D symmetry when K != 0 (splitting degenerate hypercube overtones)
+  const wAxisStiffness = Math.exp(K * 0.28);
+
+  const setVertex4D = (idx: number, x: number, y: number, z: number, w: number): void => {
+    positions4D[idx * 4] = x * coordScale;
+    positions4D[idx * 4 + 1] = y * coordScale;
+    positions4D[idx * 4 + 2] = z * coordScale;
+    positions4D[idx * 4 + 3] = w * coordScale;
+
+    // Default 3D stereographic projection with subtle warp XW angle
+    const ang = 0.42 + wParam * Math.PI * 1.1;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const rx = x * coordScale * ca - w * coordScale * sa;
+    const rw = x * coordScale * sa + w * coordScale * ca;
+    const p4 = 2.45 / Math.max(1.05, 2.45 - rw);
+    positions[idx * 3] = rx * p4;
+    positions[idx * 3 + 1] = y * coordScale * p4;
+    positions[idx * 3 + 2] = z * coordScale * p4;
+
+    // Outward 3D radial normal for wave displacement
+    const rLen = Math.hypot(positions[idx * 3], positions[idx * 3 + 1], positions[idx * 3 + 2]) || 1;
+    normals[idx * 3] = positions[idx * 3] / rLen;
+    normals[idx * 3 + 1] = positions[idx * 3 + 1] / rLen;
+    normals[idx * 3 + 2] = positions[idx * 3 + 2] / rLen;
+
+    // Coxeter / Petrie octagonal 2D flat projection (B4 symmetry plane)
+    const fx = (0.62 * x + 0.44 * z + 0.26 * w - 0.16 * y) * 0.68;
+    const fz = (0.62 * y + 0.44 * w - 0.26 * z + 0.16 * x) * 0.68;
+    flatPositions[idx * 3] = fx;
+    flatPositions[idx * 3 + 1] = 0;
+    flatPositions[idx * 3 + 2] = fz;
+
+    uvs[idx * 2] = 0.5 + 0.4 * fx;
+    uvs[idx * 2 + 1] = 0.5 + 0.4 * fz;
+  };
+
+  for (let c = 0; c < cornerCount; c++) {
+    const [x, y, z, w] = cornerCoords[c];
+    setVertex4D(c, x, y, z, w);
+    areas[c] = 2.0 * ds;
+  }
+
+  let nextIdx = cornerCount;
+  for (let e = 0; e < macroEdges.length; e++) {
+    const { a, b, axis } = macroEdges[e];
+    const ca = cornerCoords[a];
+    const cb = cornerCoords[b];
+    const wAvg = 0.5 * (ca[3] + cb[3]);
+    // Warp modulates inner (w < 0) vs outer (w > 0) cube tension
+    const cubeMod = axis === 3 ? 1.0 : Math.max(0.45, 1.0 + 0.32 * wParam * wAvg);
+    const stiffness = (axis === 3 ? wAxisStiffness : 1.0) * cubeMod;
+    const segWeight = stiffness / ds;
+
+    let prev = a;
+    for (let k = 1; k < S; k++) {
+      const t = k / S;
+      const vi = nextIdx++;
+      setVertex4D(
+        vi,
+        ca[0] + (cb[0] - ca[0]) * t,
+        ca[1] + (cb[1] - ca[1]) * t,
+        ca[2] + (cb[2] - ca[2]) * t,
+        ca[3] + (cb[3] - ca[3]) * t
+      );
+      areas[vi] = ds;
+      addUniqueEdge(edgeMap, prev, vi, segWeight, N);
+      beamEdges.push([prev, vi]);
+      prev = vi;
+    }
+    addUniqueEdge(edgeMap, prev, b, segWeight, N);
+    beamEdges.push([prev, b]);
+  }
+
+  return {
+    id: 'tesseract',
+    name: '4D Tesseract',
+    vertexCount: N,
+    positions,
+    normals,
+    flatPositions,
+    uvs,
+    areas,
+    fixed,
+    edges: Array.from(edgeMap.values()),
+    faces: [],
+    positions4D,
+    beamEdges,
+    cornerVertices,
+    pickups: [0, 15], // opposite 4D antipodal corners
+    curvature: K,
+    warp: wParam,
+    referenceRatios: [
+      { ratio: 1.0, label: '1f' },
+      { ratio: 1.414, label: '√2' },
+      { ratio: 2.0, label: '2f' },
+      { ratio: 2.236, label: '√5' },
+      { ratio: 3.0, label: '3f' },
+    ],
+    hasDcMode: true,
+  };
+}
+
+export function buildWormhole(curvature: number, warp = 0): ManifoldMesh {
+  const K = clamp(curvature, -4.8, 2.0);
+  const wParam = clamp(warp, -0.5, 0.5);
+  const R = 9; // rings k = 0..8, throat at k = 4 (ell = 0)
+  const M = 20; // angular sectors
+  const N = R * M; // 180 vertices
+
+  const positions = new Float32Array(N * 3);
+  const flatPositions = new Float32Array(N * 3);
+  const uvs = new Float32Array(N * 2);
+  const areas = new Float32Array(N);
+  const fixed = new Uint8Array(N);
+  const edgeMap = new Map<number, Edge>();
+  const faces: Face[] = [];
+  const throatRing: number[] = [];
+
+  const idxOf = (k: number, m: number): number => k * M + (((m % M) + M) % M);
+
+  // Ellis-Morris-Thorne throat radius: negative K pinches throat -> tunneling doublets
+  const b0 = clamp(0.42 + K * 0.085, 0.12, 0.72);
+  const ellMin = -1.0;
+  const ellMax = 1.0;
+  const dEll = (ellMax - ellMin) / (R - 1);
+  const dTheta = (2 * Math.PI) / M;
+  const S = (ell: number): number => Math.sqrt(b0 * b0 + ell * ell);
+
+  for (let k = 0; k < R; k++) {
+    const ell = ellMin + k * dEll;
+    const isRim = k === 0 || k === R - 1;
+    const sK = S(ell);
+    // Warp breaks upper (ell > 0) vs lower (ell < 0) universe tension symmetry
+    const sheetAsym = Math.exp(wParam * 0.48 * Math.sign(ell) * Math.min(1, Math.abs(ell) * 1.4));
+    const yCatenoid = 0.55 * b0 * Math.asinh(ell / b0) * 1.45;
+    // Slight vertical visual separation when throat is deeply pinched
+    const yBoost = yCatenoid * (1.28 + Math.max(0, 0.35 - b0) * 1.35);
+
+    for (let m = 0; m < M; m++) {
+      const theta = m * dTheta;
+      const vi = idxOf(k, m);
+      if (isRim) fixed[vi] = 1;
+      if (k === 4) throatRing.push(vi);
+
+      areas[vi] = Math.max(1e-5, sK * dEll * dTheta);
+
+      positions[vi * 3] = sK * Math.cos(theta);
+      positions[vi * 3 + 1] = yBoost;
+      positions[vi * 3 + 2] = sK * Math.sin(theta);
+
+      // Intrinsic flat cylindrical strip (unwrapped wormhole throat)
+      flatPositions[vi * 3] = ((m / M) - 0.5) * 2.15;
+      flatPositions[vi * 3 + 1] = 0;
+      flatPositions[vi * 3 + 2] = ell * 0.78;
+
+      uvs[vi * 2] = m / M;
+      uvs[vi * 2 + 1] = k / (R - 1);
+
+      // Radial/longitudinal edge to next ring
+      if (k < R - 1) {
+        const ellMid = ell + 0.5 * dEll;
+        const asymMid = Math.exp(wParam * 0.48 * Math.sign(ellMid) * Math.min(1, Math.abs(ellMid) * 1.4));
+        const wL = ((S(ellMid) * dTheta) / dEll) * asymMid;
+        addUniqueEdge(edgeMap, vi, idxOf(k + 1, m), wL, N);
+      }
+
+      // Circumferential edge
+      const wTheta = (dEll / (sK * dTheta)) * sheetAsym;
+      addUniqueEdge(edgeMap, vi, idxOf(k, m + 1), wTheta, N);
+
+      // Render quad face
+      if (k < R - 1) {
+        faces.push({
+          indices: [idxOf(k, m), idxOf(k, m + 1), idxOf(k + 1, m + 1), idxOf(k + 1, m)],
+        });
+      }
+    }
+  }
+
+  normalizePositions(positions, N, 0.94);
+  const normals = computeVertexNormals(N, positions, faces, false);
+
+  return {
+    id: 'wormhole',
+    name: 'Quantum Wormhole',
+    vertexCount: N,
+    positions,
+    normals,
+    flatPositions,
+    uvs,
+    areas,
+    fixed,
+    edges: Array.from(edgeMap.values()),
+    faces,
+    throatRing,
+    // L pickup in Upper Universe (k=6), R pickup in Lower Universe (k=2)
+    pickups: [idxOf(6, 3), idxOf(2, 13)],
+    curvature: K,
+    warp: wParam,
+    referenceRatios: [
+      { ratio: 1.0, label: 'd₁' },
+      { ratio: 1.38, label: 'd₂' },
+      { ratio: 1.85, label: '2⁺' },
+      { ratio: 2.35, label: '3⁻' },
+    ],
+    hasDcMode: false,
+  };
+}
+
+export function buildSierpinskiGasket(curvature: number, warp = 0): ManifoldMesh {
+  const K = clamp(curvature, -4.8, 2.0);
+  const wParam = clamp(warp, -0.5, 0.5);
+  const level = 4; // SG_4 -> 123 vertices, 243 edges, 81 triangles
+
+  type P2 = [number, number];
+  const rOut = 1.0;
+  const v0: P2 = [0, (Math.sqrt(3) / 3) * 2 * rOut]; // top apex
+  const v1: P2 = [-rOut, -(Math.sqrt(3) / 3) * rOut]; // bottom-left apex
+  const v2: P2 = [rOut, -(Math.sqrt(3) / 3) * rOut]; // bottom-right apex
+
+  let tris: [P2, P2, P2][] = [[v0, v1, v2]];
+  for (let d = 0; d < level; d++) {
+    const next: [P2, P2, P2][] = [];
+    for (const [a, b, c] of tris) {
+      const ab: P2 = [0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])];
+      const bc: P2 = [0.5 * (b[0] + c[0]), 0.5 * (b[1] + c[1])];
+      const ca: P2 = [0.5 * (c[0] + a[0]), 0.5 * (c[1] + a[1])];
+      next.push([a, ab, ca], [ab, b, bc], [ca, bc, c]);
+    }
+    tris = next;
+  }
+
+  const keyOf = (p: P2): string => `${Math.round(p[0] * 10000)},${Math.round(p[1] * 10000)}`;
+  const vertexMap = new Map<string, number>();
+  const coords2D: P2[] = [];
+
+  const getIdx = (p: P2): number => {
+    const key = keyOf(p);
+    const existing = vertexMap.get(key);
+    if (existing !== undefined) return existing;
+    const id = coords2D.length;
+    vertexMap.set(key, id);
+    coords2D.push(p);
+    return id;
+  };
+
+  const faces: Face[] = [];
+  const edgeMap = new Map<number, Edge>();
+
+  // First pass: register all vertices
+  const triIndices: [number, number, number][] = tris.map(([a, b, c]) => [getIdx(a), getIdx(b), getIdx(c)]);
+  const N = coords2D.length; // 123
+  const degree = new Int32Array(N);
+
+  const rMax = Math.hypot(v0[0], v0[1]);
+
+  for (const [ia, ib, ic] of triIndices) {
+    faces.push({ indices: [ia, ib, ic] });
+    const pairs: [number, number][] = [[ia, ib], [ib, ic], [ic, ia]];
+    for (const [a, b] of pairs) {
+      const mx = 0.5 * (coords2D[a][0] + coords2D[b][0]);
+      const my = 0.5 * (coords2D[a][1] + coords2D[b][1]);
+      const rMid = Math.hypot(mx, my) / rMax;
+      const thetaMid = Math.atan2(my, mx);
+      // K introduces hierarchical radial conductance gradient (bends effective spectral dimension)
+      const scaleGrad = Math.exp(K * 0.24 * (rMid - 0.5));
+      // Warp introduces chiral 3-lobe asymmetry
+      const chiral = 1.0 + 0.42 * wParam * Math.cos(3 * thetaMid + 0.7);
+      const wt = Math.max(0.18, scaleGrad * chiral);
+      const before = edgeMap.size;
+      addUniqueEdge(edgeMap, a, b, wt, N);
+      if (edgeMap.size > before) {
+        degree[a]++;
+        degree[b]++;
+      }
+    }
+  }
+
+  // Average duplicate edge weights (each interior edge belongs to 1 triangle in SG, so already unique!)
+  const positions = new Float32Array(N * 3);
+  const flatPositions = new Float32Array(N * 3);
+  const uvs = new Float32Array(N * 2);
+  const areas = new Float32Array(N);
+  const fixed = new Uint8Array(N);
+
+  const apexIds = [getIdx(v0), getIdx(v1), getIdx(v2)];
+  for (const aid of apexIds) fixed[aid] = 1;
+
+  for (let i = 0; i < N; i++) {
+    const [px, pz] = coords2D[i];
+    const r = Math.hypot(px, pz) / rMax;
+    const theta = Math.atan2(pz, px);
+    areas[i] = Math.max(0.08, degree[i] * 0.25);
+
+    flatPositions[i * 3] = px * 0.92;
+    flatPositions[i * 3 + 1] = 0;
+    flatPositions[i * 3 + 2] = -pz * 0.92;
+
+    let y = 0;
+    if (K < -1e-5) {
+      const sk = Math.sqrt(-K);
+      y = 0.19 * sk * r * r * Math.cos(3 * theta);
+    } else if (K > 1e-5) {
+      const sk = Math.sqrt(K);
+      y = 0.34 * sk * (1 - r * r * 0.85) - 0.1;
+    }
+
+    positions[i * 3] = px;
+    positions[i * 3 + 1] = y;
+    positions[i * 3 + 2] = -pz;
+
+    uvs[i * 2] = 0.5 + 0.45 * (px / rMax);
+    uvs[i * 2 + 1] = 0.5 + 0.45 * (pz / rMax);
+  }
+
+  normalizePositions(positions, N, 1.0);
+  const normals = computeVertexNormals(N, positions, faces, false);
+  if (normals[apexIds[0] * 3 + 1] < 0) {
+    for (let i = 0; i < normals.length; i++) normals[i] = -normals[i];
+  }
+
+  // Pick two interior vertices in distinct lower-left and lower-right fractal sub-lobes
+  const findNearestFree = (tx: number, tz: number): number => {
+    let best = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < N; i++) {
+      if (fixed[i]) continue;
+      const d = Math.hypot(coords2D[i][0] - tx, coords2D[i][1] - tz);
+      if (d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best;
+  };
+
+  const pickupL = findNearestFree(-0.42, -0.25);
+  const pickupR = findNearestFree(0.42, -0.25);
+
+  return {
+    id: 'sierpinski',
+    name: 'Sierpiński Gasket',
+    vertexCount: N,
+    positions,
+    normals,
+    flatPositions,
+    uvs,
+    areas,
+    fixed,
+    edges: Array.from(edgeMap.values()),
+    faces,
+    cornerVertices: apexIds,
+    pickups: [pickupL, pickupR],
+    curvature: K,
+    warp: wParam,
+    referenceRatios: [
+      { ratio: 1.0, label: 's₁' },
+      { ratio: 1.73, label: 's₂' },
+      { ratio: 2.24, label: 's₃' },
+      { ratio: 3.16, label: 's₄' },
+    ],
+    hasDcMode: false,
+  };
+}
+
 export function buildManifold(id: ManifoldId, curvature: number, warp: number): ManifoldMesh {
   switch (id) {
     case 'hyperbolic-drum':
@@ -642,6 +1049,12 @@ export function buildManifold(id: ManifoldId, curvature: number, warp: number): 
       return buildMobiusRibbon(curvature, warp);
     case 'non-newtonian-strings':
       return buildNonNewtonianStrings(curvature, warp);
+    case 'tesseract':
+      return buildTesseract(curvature, warp);
+    case 'wormhole':
+      return buildWormhole(curvature, warp);
+    case 'sierpinski':
+      return buildSierpinskiGasket(curvature, warp);
   }
 }
 

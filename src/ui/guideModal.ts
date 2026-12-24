@@ -55,7 +55,7 @@ export class GuideModal {
           </section>
 
           <section class="guide-section">
-            <h3>The 4 Impossible Instruments</h3>
+            <h3>The 7 Impossible Instruments</h3>
             <div class="guide-grid">
               <article class="guide-card">
                 <h4>Hyperbolic Drum</h4>
@@ -72,6 +72,18 @@ export class GuideModal {
               <article class="guide-card">
                 <h4>Fluid Strings</h4>
                 <p>Six bridge-coupled strings submerged in a shear-thickening non-Newtonian fluid (like cornstarch &amp; water). Loud plucks stiffen pitch and thicken resistance dynamically; <em>Curvature K</em> stretches or compresses the tuning intervals across all six strings.</p>
+              </article>
+              <article class="guide-card">
+                <h4>4D Tesseract</h4>
+                <p>A 4-dimensional hypercube built from 32 resonant struts meeting at 16 four-way corners. At <code>K = 0</code> perfect 4D symmetry locks overtones into glassy bell chords; bending <code>K</code> alters 4th-dimension (<em>W</em>) tension to split them into microtonal shimmer while the cube turns inside-out.</p>
+              </article>
+              <article class="guide-card">
+                <h4>Quantum Wormhole</h4>
+                <p>An Ellis–Morris–Thorne hourglass linking two separate universes across a curved throat. The copper <code>L</code> and teal <code>R</code> microphones sit on opposite sheets so sound literally tunnels from one ear to the other, while negative <code>K</code> pinches the throat into tight doublet resonances.</p>
+              </article>
+              <article class="guide-card">
+                <h4>Sierpiński Gasket</h4>
+                <p>A level-4 fractal triangle with 81 solid brass facets and self-similar open voids. Waves scatter through the recursive bottlenecks to produce clustered Strichartz overtone bands found nowhere in ordinary drums or plates.</p>
               </article>
             </div>
           </section>

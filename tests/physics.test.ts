@@ -64,12 +64,15 @@ describe('Non-Euclidean Curvature Shift', () => {
   });
 });
 
-describe('Topology, Symmetry, and Positivity (All 4 Manifolds)', () => {
+describe('Topology, Symmetry, and Positivity (All 7 Manifolds)', () => {
   const ids: ManifoldId[] = [
     'hyperbolic-drum',
     'klein-bottle',
     'mobius-ribbon',
     'non-newtonian-strings',
+    'tesseract',
+    'wormhole',
+    'sierpinski',
   ];
 
   for (const id of ids) {
@@ -129,6 +132,9 @@ describe('Symplectic Verlet Solver Stability & Energy Decay', () => {
     'klein-bottle',
     'mobius-ribbon',
     'non-newtonian-strings',
+    'tesseract',
+    'wormhole',
+    'sierpinski',
   ];
 
   for (const id of ids) {
@@ -265,4 +271,126 @@ describe('Acoustic Pickup & Zero-DC-Pinning Verification', () => {
     }
   });
 });
+
+describe('New Impossible Geometries: Tesseract, Wormhole & Sierpiński Gasket', () => {
+  it('4D Tesseract has 144 vertices, 160 edges, 4D degeneracy at K=0 broken by W-tension, zero DC pinning & audible RMS', () => {
+    const sym = buildManifold('tesseract', 0.0, 0.0);
+    expect(sym.vertexCount).toBe(144);
+    expect(sym.edges.length).toBe(160);
+    expect(sym.cornerVertices?.length).toBe(16);
+
+    const specSym = solveEigenmodes(sym, 16);
+    expect(specSym.dcModeCount).toBe(1);
+    expect(specSym.solveMs).toBeLessThan(250);
+    // Perfect 4D hypercube symmetry locks the lowest non-DC modes into exact degeneracy
+    expect(Math.abs(specSym.modes[0].ratio - specSym.modes[1].ratio)).toBeLessThan(0.001);
+    expect(Math.abs(specSym.modes[1].ratio - specSym.modes[2].ratio)).toBeLessThan(0.001);
+
+    // Bending W-axis tension (K = -2.0) breaks 4D symmetry
+    const split = buildManifold('tesseract', -2.0, 0.0);
+    const specSplit = solveEigenmodes(split, 16);
+    expect(Math.abs(specSplit.modes[3].ratio - specSplit.modes[0].ratio)).toBeGreaterThan(0.01);
+
+    // Acoustic zero-DC-pinning & audible RMS test (strike 4-way corner 0)
+    const csr = buildCSR(split);
+    const pickups = buildStereoPickups(split);
+    const state = createVerletState(csr, split.hasDcMode);
+    const omega1 = 2 * Math.PI * 174.6;
+    const c2 = (omega1 * omega1) / specSplit.fundamentalEigenvalue;
+    applyVerletStrike(state, split, 0, 0.9, 0.72);
+
+    let rmsSq = 0;
+    const steps = 12000;
+    for (let i = 0; i < steps; i++) {
+      stepVerlet(state, { c2, dt: 1 / 48000, linearDamp: 1.5, nonlinearity: 0.16, dampActive: false, dampVertex: 0, dampStrength: 0 });
+      const [l, r] = sampleStereoPickups(state, pickups);
+      rmsSq += 0.5 * (l * l + r * r);
+    }
+    let meanU = 0;
+    for (let i = 0; i < state.u.length; i++) meanU += state.u[i];
+    meanU /= state.u.length;
+
+    expect(Math.abs(meanU)).toBeLessThan(0.05);
+    expect(Math.sqrt(rmsSq / steps)).toBeGreaterThan(0.015);
+  });
+
+  it('Quantum Wormhole tunnels sound between separate universes and pinches into tighter modes at negative K', () => {
+    const pinched = buildManifold('wormhole', -3.2, 0.0);
+    const wide = buildManifold('wormhole', 1.5, 0.0);
+    expect(pinched.vertexCount).toBe(180);
+    expect(pinched.faces.length).toBe(160);
+    expect(pinched.throatRing?.length).toBe(20);
+
+    const specPinched = solveEigenmodes(pinched, 12);
+    const specWide = solveEigenmodes(wide, 12);
+    expect(specPinched.dcModeCount).toBe(0);
+    expect(specWide.dcModeCount).toBe(0);
+
+    // Find the true antisymmetric m=0 longitudinal tunneling mode (Upper and Lower sheets oscillate in opposite phase)
+    const findAntisymTunnelingRatio = (spec: ReturnType<typeof solveEigenmodes>): number => {
+      for (const m of spec.modes) {
+        const uSum = m.shape[6 * 20] + m.shape[6 * 20 + 5] + m.shape[6 * 20 + 10] + m.shape[6 * 20 + 15];
+        const lSum = m.shape[2 * 20] + m.shape[2 * 20 + 5] + m.shape[2 * 20 + 10] + m.shape[2 * 20 + 15];
+        if (Math.abs(uSum) > 1.5 && uSum * lSum < -2.0) return m.ratio;
+      }
+      return -1;
+    };
+
+    const pinchedDoublet = findAntisymTunnelingRatio(specPinched);
+    const wideDoublet = findAntisymTunnelingRatio(specWide);
+    expect(pinchedDoublet).toBeGreaterThan(1.0);
+    expect(wideDoublet).toBeGreaterThan(1.0);
+    expect(pinchedDoublet).toBeLessThan(wideDoublet);
+
+    // Strike Upper Universe (pickups[0]) and verify BOTH Upper (L) and Lower (R) pickups hear sound
+    const csr = buildCSR(pinched);
+    const pickups = buildStereoPickups(pinched);
+    const state = createVerletState(csr, pinched.hasDcMode);
+    const omega1 = 2 * Math.PI * 116.5;
+    const c2 = (omega1 * omega1) / specPinched.fundamentalEigenvalue;
+    applyVerletStrike(state, pinched, pinched.pickups[0], 0.95, 0.58);
+
+    let rmsLSq = 0;
+    let rmsRSq = 0;
+    const steps = 16000;
+    for (let i = 0; i < steps; i++) {
+      stepVerlet(state, { c2, dt: 1 / 48000, linearDamp: 1.4, nonlinearity: 0.14, dampActive: false, dampVertex: 0, dampStrength: 0 });
+      const [l, r] = sampleStereoPickups(state, pickups);
+      rmsLSq += l * l;
+      rmsRSq += r * r;
+    }
+    expect(Math.sqrt(rmsLSq / steps)).toBeGreaterThan(0.015);
+    expect(Math.sqrt(rmsRSq / steps)).toBeGreaterThan(0.015);
+  });
+
+  it('Sierpiński Gasket SG_4 has exact fractal counts (123v, 243e, 81f), 3 clamped apexes, and audible stereo RMS', () => {
+    const sg = buildManifold('sierpinski', -0.8, 0.08);
+    expect(sg.vertexCount).toBe(123);
+    expect(sg.edges.length).toBe(243);
+    expect(sg.faces.length).toBe(81);
+    expect(sg.fixed.reduce((a, b) => a + b, 0)).toBe(3);
+
+    const spec = solveEigenmodes(sg, 16);
+    expect(spec.dcModeCount).toBe(0);
+    expect(spec.solveMs).toBeLessThan(250);
+
+    const csr = buildCSR(sg);
+    const pickups = buildStereoPickups(sg);
+    const state = createVerletState(csr, sg.hasDcMode);
+    const omega1 = 2 * Math.PI * 138.6;
+    const c2 = (omega1 * omega1) / spec.fundamentalEigenvalue;
+    const freeCenter = sg.pickups[0];
+    applyVerletStrike(state, sg, freeCenter, 0.92, 0.68);
+
+    let rmsSq = 0;
+    const steps = 12000;
+    for (let i = 0; i < steps; i++) {
+      stepVerlet(state, { c2, dt: 1 / 48000, linearDamp: 1.5, nonlinearity: 0.2, dampActive: false, dampVertex: 0, dampStrength: 0 });
+      const [l, r] = sampleStereoPickups(state, pickups);
+      rmsSq += 0.5 * (l * l + r * r);
+    }
+    expect(Math.sqrt(rmsSq / steps)).toBeGreaterThan(0.015);
+  });
+});
+
 
